@@ -50,6 +50,9 @@ pub struct Player {
     paused: AtomicBool,
     /// Момент старта текущего трека для подсчёта позиции (op "state").
     started_at: Mutex<Option<Instant>>,
+    /// Позиция (сек) на момент паузы. Пока пауза активна, `pos()` возвращает
+    /// это значение вместо 0 — иначе полоска прогресса сбрасывается в начало.
+    paused_pos: Mutex<f64>,
     /// Поколение воспроизведения: растёт на каждом play(). Фоновый поток
     /// сбрасывает состояние только если поколение актуально — иначе старый поток
     /// обнулил бы состояние нового трека.
@@ -80,6 +83,7 @@ impl Player {
             aplay_pid: AtomicU32::new(0),
             paused: AtomicBool::new(false),
             started_at: Mutex::new(None),
+            paused_pos: Mutex::new(0.0),
             generation: AtomicU32::new(0),
             cache: Mutex::new(HashMap::new()),
             queue: Mutex::new(VecDeque::new()),
@@ -247,12 +251,15 @@ impl Player {
         self.removed.lock().unwrap().take()
     }
 
-    /// Текущая позиция в секундах. После паузы придерживаем значение,
-    /// чтобы ядро не показывало скачок позиции при опросе "state".
+    /// Текущая позиция в секундах. После паузы возвращаем зафиксированную
+    /// позицию (`paused_pos`), чтобы ядро не сбрасывало полоску в начало.
     pub fn pos(&self) -> f64 {
         let n = self.now.lock().unwrap();
-        if !n.playing || n.paused {
+        if !n.playing {
             return 0.0;
+        }
+        if n.paused {
+            return *self.paused_pos.lock().unwrap();
         }
         let start = self.started_at.lock().unwrap();
         match *start {
@@ -284,9 +291,12 @@ impl Player {
         if pid == 0 {
             return false;
         }
+        // Фиксируем позицию на момент паузы, чтобы полоска не уехала в начало.
+        let pos = self.pos();
         signal(pid as i32, libc::SIGSTOP);
         self.paused.store(true, Ordering::SeqCst);
         self.now.lock().unwrap().paused = true;
+        *self.paused_pos.lock().unwrap() = pos;
         true
     }
 
@@ -299,6 +309,12 @@ impl Player {
         signal(pid as i32, libc::SIGCONT);
         self.paused.store(false, Ordering::SeqCst);
         self.now.lock().unwrap().paused = false;
+        // Ставим «момент старта» так, чтобы позиция продолжилась с места
+        // остановки: started_at = now - paused_pos. Иначе полоска отсчитала бы
+        // заново от нуля.
+        let paused = self.paused_pos.lock().unwrap().clone();
+        *self.started_at.lock().unwrap() =
+            Some(Instant::now() - std::time::Duration::from_secs_f64(paused));
         true
     }
 
