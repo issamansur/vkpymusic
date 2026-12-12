@@ -300,6 +300,24 @@ fn snapshot(player: &Player) -> Value {
     })
 }
 
+/// Обновить статус лайка текущего трека из VK («Мои аудиозаписи»). Статус
+/// живёт на сервере, поэтому корректно переживает перезапуск плагина без
+/// хранения на диске: сверяем текущий трек со списком лайкнутых.
+fn sync_liked(player: &Arc<Player>, token: &str) {
+    let Some(track) = player.current_track() else {
+        return;
+    };
+    if track.audio_id == 0 {
+        return;
+    }
+    if let Ok(ids) = vk::liked_audio_ids(token, 200) {
+        let liked = ids.contains(&track.audio_id);
+        if liked != player.status().liked {
+            player.set_liked(liked);
+        }
+    }
+}
+
 /// Обработать RPC-запрос "music" от ядра (контракт provides: ["music"]).
 fn handle_music(
     op: &str,
@@ -335,6 +353,7 @@ fn handle_music(
                     } else {
                         player.play_queue(track.clone(), rest);
                     }
+                    sync_liked(player, &t);
                     return Ok(json!({
                         "value": track_to_json(&track),
                         "state": remote(player),
@@ -356,6 +375,7 @@ fn handle_music(
                     } else {
                         player.play_queue(track.clone(), rest);
                     }
+                    sync_liked(player, &t);
                     Ok(json!({
                         "value": track_to_json(&track),
                         "state": remote(player),
@@ -462,6 +482,7 @@ fn handle_music(
                     } else {
                         player.play_queue(track.clone(), rest);
                     }
+                    sync_liked(player, &t);
                     Ok(json!({
                         "value": track_to_json(&track),
                         "state": remote(player),
@@ -483,6 +504,14 @@ fn handle_music(
             match track {
                 Some(track) => {
                     player.play(track.clone());
+                    if current_token(token, data_dir).is_empty() {
+                        let msg = ensure_token(creds, token, data_dir);
+                        if !msg.is_empty() {
+                            return Err(msg);
+                        }
+                    }
+                    let t = current_token(token, data_dir);
+                    sync_liked(player, &t);
                     Ok(json!({
                         "value": track_to_json(&track),
                         "state": remote(player),

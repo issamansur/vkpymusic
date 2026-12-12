@@ -286,6 +286,14 @@ pub fn liked_music(token: &str, count: u32) -> Result<Vec<Track>, VkError> {
     Ok(items_from(&resp))
 }
 
+/// Множество `audio_id` лайкнутых треков («Мои аудиозаписи»). Позволяет
+/// определять, лайкнут ли трек, сверкой с этим списком — без хранения статуса
+/// на диске. Статус живёт в VK, поэтому корректно переживает перезапуск.
+pub fn liked_audio_ids(token: &str, count: u32) -> Result<HashSet<i64>, VkError> {
+    let tracks = liked_music(token, count)?;
+    Ok(tracks.into_iter().map(|t| t.audio_id).collect())
+}
+
 /// Проверка токена: имя и фамилия профиля.
 pub fn check_token(token: &str) -> Result<String, VkError> {
     let resp = api_get(token, "account.getProfileInfo", &[])?;
