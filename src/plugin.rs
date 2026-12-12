@@ -478,7 +478,9 @@ fn handle_music(
             if id.is_empty() {
                 return Err("Не указан id трека.".into());
             }
-            match player.take_by_id(&id) {
+            // После `unqueue` трек уже изъят из очереди — проверяем и его.
+            let track = player.take_removed().or_else(|| player.take_by_id(&id));
+            match track {
                 Some(track) => {
                     player.play(track.clone());
                     Ok(json!({
@@ -489,8 +491,22 @@ fn handle_music(
                 None => Err("Трек не найден.".into()),
             }
         }
+        "unqueue" => {
+            // Убрать трек из очереди по индексу (UI «Очередь» → «Убрать» / клик).
+            // Удалённый трек сохраняется в `removed` для последующего play_id.
+            match args.get("index").and_then(Value::as_u64) {
+                Some(i) => {
+                    if player.unqueue(i as usize) {
+                        Ok(json!({"value": true, "state": remote(player)}))
+                    } else {
+                        Err("Неверный номер в очереди.".into())
+                    }
+                }
+                None => Err("Не указан номер в очереди.".into()),
+            }
+        }
         "enqueue" | "prev" | "repeat"
-        | "play_playlist" | "propose" | "respond" | "unqueue" => {
+        | "play_playlist" | "propose" | "respond" => {
             Err("неизвестная команда".into())
         }
         _ => Err(format!("неизвестная команда: {}", op)),

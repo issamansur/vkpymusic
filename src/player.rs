@@ -63,6 +63,10 @@ pub struct Player {
     /// Недавно проигранные треки («недавно играло»), свежие — в начале.
     /// Ограничено `RECENT_MAX`, чтобы кеш не рос бесконечно.
     recent: Mutex<VecDeque<Track>>,
+    /// Трек, удалённый из очереди через `unqueue`. UI при клике по треку в
+    /// «Очереди» сначала шлёт `unqueue`, потом `play_id` — сохранённый здесь
+    /// трек позволяет `play_id` найти и проиграть его после удаления.
+    removed: Mutex<Option<Track>>,
 }
 
 /// Максимум треков в списке «недавно играло» (в веб-панели ~12).
@@ -80,6 +84,7 @@ impl Player {
             cache: Mutex::new(HashMap::new()),
             queue: Mutex::new(VecDeque::new()),
             recent: Mutex::new(VecDeque::new()),
+            removed: Mutex::new(None),
         })
     }
 
@@ -221,6 +226,25 @@ impl Player {
     /// Очистить очередь (при остановке/смене воспроизведения).
     pub fn clear_queue(&self) {
         self.queue.lock().unwrap().clear();
+    }
+
+    /// Удалить трек из очереди по индексу. Возвращает true, если удалён.
+    /// Удалённый трек сохраняется в `removed`, чтобы op `play_id` (клик по
+    /// треку в «Очереди») смог его найти и проиграть после удаления.
+    pub fn unqueue(&self, index: usize) -> bool {
+        let mut q = self.queue.lock().unwrap();
+        if index < q.len() {
+            let removed = q.remove(index);
+            *self.removed.lock().unwrap() = removed;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Взять трек, удалённый последним через `unqueue` (для `play_id`).
+    pub fn take_removed(&self) -> Option<Track> {
+        self.removed.lock().unwrap().take()
     }
 
     /// Текущая позиция в секундах. После паузы придерживаем значение,
