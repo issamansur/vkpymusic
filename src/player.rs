@@ -299,25 +299,18 @@ impl Player {
             return Ok(());
         }
 
-        let (mut child, stdin) = spawn_aplay()?;
+        let mut sink = AplaySink::spawn(&self.aplay_pid)?;
         if current() {
-            let _ = child.kill();
-            let _ = child.wait();
+            drop(sink);
+            self.clear_pid(gen_id);
             return Ok(());
         }
-        self.aplay_pid.store(child.id(), Ordering::SeqCst);
 
-        let mut w = BufWriter::new(stdin);
-        write_pcm(&mut w, &decoded.pcm, decoded.sample_rate, offset_secs, &current)
+        write_pcm(&mut sink, &decoded.pcm, decoded.sample_rate, offset_secs, &current)
             .map_err(|e| format!("запись в aplay: {e}"))?;
-        drop(w);
+        drop(sink);
 
-        if self.generation.load(Ordering::SeqCst) == gen_id {
-            self.aplay_pid.store(0, Ordering::SeqCst);
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-
+        self.clear_pid(gen_id);
         self.finish_track(gen_id);
         Ok(())
     }
@@ -348,15 +341,13 @@ impl Player {
         // Сколько секунд пропустить внутри первого сегмента.
         let skip_in_first = offset - start_seg as f64 * seg_dur;
 
-        let (mut child, stdin) = spawn_aplay()?;
+        let mut sink = AplaySink::spawn(&self.aplay_pid)?;
         if current() {
-            let _ = child.kill();
-            let _ = child.wait();
+            drop(sink);
+            self.clear_pid(gen_id);
             return Ok(());
         }
-        self.aplay_pid.store(child.id(), Ordering::SeqCst);
 
-        let mut w = BufWriter::new(stdin);
         let mut seg = start_seg;
         while seg < total {
             if current() {
@@ -373,22 +364,26 @@ impl Player {
                 decode_mp3(&audio)?
             };
             let start_secs = if seg == start_seg { skip_in_first } else { 0.0 };
-            if let Err(e) = write_pcm(&mut w, &pcm, sample_rate, start_secs, &current) {
+            if let Err(e) = write_pcm(&mut sink, &pcm, sample_rate, start_secs, &current) {
                 eprintln!("vkpymusic: запись в aplay: {e}");
                 break;
             }
             seg += 1;
         }
-        drop(w);
+        drop(sink);
 
+        self.clear_pid(gen_id);
+        self.finish_track(gen_id);
+        Ok(())
+    }
+
+    /// Обнулить PID aplay, но только если поколение актуально (именно этот
+    /// поток владел aplay). Иначе PID мог уже принадлежать следующему потоку —
+    /// затирать его нельзя.
+    fn clear_pid(&self, gen_id: u32) {
         if self.generation.load(Ordering::SeqCst) == gen_id {
             self.aplay_pid.store(0, Ordering::SeqCst);
         }
-        let _ = child.kill();
-        let _ = child.wait();
-
-        self.finish_track(gen_id);
-        Ok(())
     }
 
     /// По завершении трека: если в очереди есть следующий — играем его,
@@ -447,10 +442,62 @@ impl Player {
     }
 }
 
-/// Ресемплировать моно PCM s16 до OUT_RATE и записать в aplay. `start_secs` —
-/// с какой позиции начать (перемотка). `cancel` — проверка отмены (поколение).
-fn write_pcm<W: Write>(
-    w: &mut W,
+/// Потоковый вывод в aplay с автоматическим перезапуском при разрыве канала
+/// (broken pipe). aplay — отдельный процесс: если ALSA отказывается принять звук
+/// или карту перехватило другое устройство/процесс, запись в его stdin падает
+/// с EPIPE. Тогда мы гасим старый aplay, запускаем новый и продолжаем писать
+/// с места разрыва, чтобы плеер не «зависал» и не молчал до конца трека.
+struct AplaySink<'a> {
+    child: Child,
+    w: BufWriter<ChildStdin>,
+    pid: &'a AtomicU32,
+}
+
+impl<'a> AplaySink<'a> {
+    fn spawn(pid: &'a AtomicU32) -> Result<Self, String> {
+        let (child, stdin) = spawn_aplay()?;
+        pid.store(child.id(), Ordering::SeqCst);
+        Ok(AplaySink {
+            child,
+            w: BufWriter::new(stdin),
+            pid,
+        })
+    }
+
+    /// Записать все байты; при EPIPE перезапустить aplay и попробовать ещё раз.
+    fn write_all(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        match self.w.write_all(bytes) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {
+                eprintln!("vkpymusic: aplay закрыт (broken pipe), перезапускаю");
+                self.restart();
+                self.w.write_all(bytes)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.w.flush()
+    }
+
+    fn restart(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Ok((child, stdin)) = spawn_aplay() {
+            self.child = child;
+            self.w = BufWriter::new(stdin);
+            self.pid.store(self.child.id(), Ordering::SeqCst);
+        }
+    }
+}
+
+/// Ресемплировать моно PCM s16 до OUT_RATE и записать в aplay через `sink`.
+/// `start_secs` — с какой позиции начать (перемотка). `cancel` — проверка
+/// отмены (поколение). Разрыв канала (broken pipe) обрабатывает сам `sink`,
+/// перезапуская aplay, поэтому ошибка здесь возникает только при повторном сбое.
+fn write_pcm(
+    sink: &mut AplaySink,
     acc: &[i16],
     sample_rate: usize,
     start_secs: f64,
@@ -468,7 +515,7 @@ fn write_pcm<W: Write>(
         let s = acc[src.min(acc.len() as u64 - 1) as usize];
         out_buf.extend_from_slice(&s.to_le_bytes());
         if out_buf.len() >= 8192 {
-            w.write_all(&out_buf)?;
+            sink.write_all(&out_buf)?;
             out_buf.clear();
         }
         i += 1;
@@ -477,8 +524,9 @@ fn write_pcm<W: Write>(
         }
     }
     if !out_buf.is_empty() {
-        w.write_all(&out_buf)?;
+        sink.write_all(&out_buf)?;
     }
+    sink.flush()?;
     Ok(())
 }
 
@@ -500,7 +548,7 @@ fn spawn_aplay() -> Result<(Child, ChildStdin), String> {
     cmd.args([
         "-q",
         "-D",
-        "default",
+        "plug:dmix",
         "-t",
         "raw",
         "-f",
