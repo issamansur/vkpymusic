@@ -1,6 +1,8 @@
 # yajarvis-plugin-vkpymusic
 
-Плагин **YaJarvis** (`kind: "rust"`, `api: 1`), который умеет **искать и проигрывать музыку ВКонтакте прямо на колонке**. Это Rust-пакет (отдельный бинарник), поэтому в отличие от Lua-плагина он может сам скачивать и декодировать аудио и выводить звук через ALSA (`aplay`) — так же, как это делает ядро YaJarvis.
+[![Скачиваний плагина](https://img.shields.io/github/downloads/Moby812/yajarvis-plugin-vkpymusic/total.svg)](https://github.com/Moby812/yajarvis-plugin-vkpymusic/releases)
+
+Плагин **[YaJarvis](https://github.com/newfpv/YaJarvis)** (`kind: "rust"`, `api: 1`), который умеет **искать и проигрывать музыку ВКонтакте прямо на колонке**. Это Rust-пакет (отдельный бинарник), поэтому в отличие от Lua-плагина он может сам скачивать и декодировать аудио и выводить звук через ALSA (`aplay`) — так же, как это делает ядро YaJarvis.
 
 ## Установка
 

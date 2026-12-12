@@ -1,6 +1,8 @@
 # yajarvis-plugin-vkpymusic
 
-**YaJarvis** plugin (`kind: "rust"`, `api: 1`) that can **search for and play VK music right on the speaker**. It is a Rust package (a standalone binary), so unlike a Lua plugin it can download and decode audio itself and output sound through ALSA (`aplay`) — the same way the YaJarvis core does.
+[![Downloads across all releases](https://img.shields.io/github/downloads/Moby812/yajarvis-plugin-vkpymusic/total.svg)](https://github.com/Moby812/yajarvis-plugin-vkpymusic/releases)
+
+**[YaJarvis](https://github.com/newfpv/YaJarvis)** plugin (`kind: "rust"`, `api: 1`) that can **search for and play VK music right on the speaker**. It is a Rust package (a standalone binary), so unlike a Lua plugin it can download and decode audio itself and output sound through ALSA (`aplay`) — the same way the YaJarvis core does.
 
 ## Installation
 

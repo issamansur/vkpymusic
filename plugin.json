@@ -1,7 +1,7 @@
 {
   "id": "vkpymusic",
   "name": "VKpyMusic",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Проигрывание музыки ВКонтакте прямо на колонке: поиск треков, запуск, пауза, стоп, громкость. Требуется VK-токен для аудио.",
   "author": "Moby812",
   "homepage": "https://github.com/Moby812/yajarvis-plugin-vkpymusic",
