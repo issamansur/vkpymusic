@@ -70,6 +70,10 @@ pub struct Player {
     /// «Очереди» сначала шлёт `unqueue`, потом `play_id` — сохранённый здесь
     /// трек позволяет `play_id` найти и проиграть его после удаления.
     removed: Mutex<Option<Track>>,
+    /// Лайки по id трека (персистентные в рамках работы плагина). Нужно, чтобы
+    /// при повторном включении трека сердечко в плеере снова было закрашено,
+    /// а не сбрасывалось в false при каждом play_at.
+    likes: Mutex<HashMap<String, bool>>,
 }
 
 /// Максимум треков в списке «недавно играло» (в веб-панели ~12).
@@ -89,6 +93,7 @@ impl Player {
             queue: Mutex::new(VecDeque::new()),
             recent: Mutex::new(VecDeque::new()),
             removed: Mutex::new(None),
+            likes: Mutex::new(HashMap::new()),
         })
     }
 
@@ -101,8 +106,13 @@ impl Player {
         self.current.lock().unwrap().clone()
     }
 
-    /// Обновить состояние лайка текущего трека.
+    /// Обновить состояние лайка текущего трека и сохранить в персистентную
+    /// карту по id, чтобы при повторном включении трека сердечко осталось.
     pub fn set_liked(&self, liked: bool) {
+        let id = self.now.lock().unwrap().id.clone();
+        if !id.is_empty() {
+            self.likes.lock().unwrap().insert(id, liked);
+        }
         self.now.lock().unwrap().liked = liked;
     }
 
@@ -116,6 +126,9 @@ impl Player {
         self.stop();
         *self.current.lock().unwrap() = Some(track.clone());
         let gen_id = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        // Восстанавливаем статус лайка по id трека, чтобы при повторном
+        // включении сердечко в плеере не сбрасывалось.
+        let liked = self.likes.lock().unwrap().get(&track.id).copied().unwrap_or(false);
         *self.now.lock().unwrap() = Now {
             id: track.id.clone(),
             artist: track.artist.clone(),
@@ -124,7 +137,7 @@ impl Player {
             cover: track.cover.clone(),
             playing: true,
             paused: false,
-            liked: false,
+            liked,
         };
         // Позиция должна сразу показывать offset, поэтому стартуем «в прошлом».
         let offset = offset_secs.max(0.0);
