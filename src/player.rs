@@ -548,7 +548,7 @@ fn spawn_aplay() -> Result<(Child, ChildStdin), String> {
     cmd.args([
         "-q",
         "-D",
-        "plug:dmix",
+        "default",
         "-t",
         "raw",
         "-f",
