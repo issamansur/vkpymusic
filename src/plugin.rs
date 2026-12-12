@@ -470,8 +470,27 @@ fn handle_music(
                 None => Err("В понравившихся нет треков.".into()),
             }
         }
+        "play_id" => {
+            // Клик по треку в списке «Очередь»/«Недавно играло»: ядро шлёт
+            // {"id": <ID>, "title": ..., "author": ...}. Ищем трек в плеере
+            // (current/queue/recent) и ставим его играть.
+            let id = args.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+            if id.is_empty() {
+                return Err("Не указан id трека.".into());
+            }
+            match player.take_by_id(&id) {
+                Some(track) => {
+                    player.play(track.clone());
+                    Ok(json!({
+                        "value": track_to_json(&track),
+                        "state": remote(player),
+                    }))
+                }
+                None => Err("Трек не найден.".into()),
+            }
+        }
         "enqueue" | "prev" | "repeat"
-        | "play_playlist" | "play_id" | "propose" | "respond" | "unqueue" => {
+        | "play_playlist" | "propose" | "respond" | "unqueue" => {
             Err("неизвестная команда".into())
         }
         _ => Err(format!("неизвестная команда: {}", op)),

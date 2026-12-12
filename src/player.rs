@@ -197,6 +197,27 @@ impl Player {
         self.recent.lock().unwrap().iter().take(limit).cloned().collect()
     }
 
+    /// Найти трек по id (в «сейчас», очереди и недавно играло). Используется
+    /// для op `play_id` — клика по треку в списке очереди/истории. Если трек
+    /// нашёлся в очереди, вынимаем его оттуда.
+    pub fn take_by_id(&self, id: &str) -> Option<Track> {
+        // Текущий трек (переключаем на него заново).
+        if let Some(t) = self.current.lock().unwrap().as_ref() {
+            if t.id == id {
+                return Some(t.clone());
+            }
+        }
+        // Очередь: вынимаем найденный трек.
+        {
+            let mut q = self.queue.lock().unwrap();
+            if let Some(pos) = q.iter().position(|t| t.id == id) {
+                return q.remove(pos);
+            }
+        }
+        // Недавно играло.
+        self.recent.lock().unwrap().iter().find(|t| t.id == id).cloned()
+    }
+
     /// Очистить очередь (при остановке/смене воспроизведения).
     pub fn clear_queue(&self) {
         self.queue.lock().unwrap().clear();
