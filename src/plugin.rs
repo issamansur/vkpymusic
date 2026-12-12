@@ -307,11 +307,13 @@ fn sync_liked(player: &Arc<Player>, token: &str) {
     let Some(track) = player.current_track() else {
         return;
     };
-    if track.audio_id == 0 {
+    if track.owner_id == 0 || track.audio_id == 0 {
         return;
     }
-    if let Ok(ids) = vk::liked_audio_ids(token, 200) {
-        let liked = ids.contains(&track.audio_id);
+    // Точная проверка по исходным owner_id+audio_id трека из поиска. Сверка
+    // с «Моими аудиозаписями» не надёжна: при добавлении в библиотеку VK
+    // выдаёт треку другой идентификатор.
+    if let Ok(liked) = vk::is_liked(token, &track) {
         if liked != player.status().liked {
             player.set_liked(liked);
         }
